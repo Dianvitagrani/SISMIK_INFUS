@@ -1,54 +1,381 @@
-<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+
 <title>Monitor Infus</title>
+
 <style>
-:root{color-scheme:light dark;--bg:#eef3f4;--fg:#132a30;--c:#607078}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1f24;--fg:#e8f3f4}}
-body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;
-  display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px}
-h1{font-size:1.2rem;margin:0}
-.bag{position:relative;width:180px;height:260px;border:4px solid var(--fg);
-  border-radius:24px 24px 60px 60px;overflow:hidden}
-#fill{position:absolute;bottom:0;width:100%;height:0;background:var(--c);opacity:.55;transition:height .4s}
-#pct{position:absolute;inset:0;display:grid;place-items:center;font-size:3rem;font-weight:700}
-#net{font-size:2.6rem;font-weight:700}
-#st{font-size:1.4rem;font-weight:700;padding:10px 20px;border-radius:8px;background:var(--c);color:#fff}
-button{font:inherit;padding:12px 24px;border-radius:8px;cursor:pointer}
-</style></head><body>
-<h1>Monitor Infus</h1>
-<button id="btn">Hubungkan Bluetooth</button>
-<div class="bag"><div id="fill"></div><div id="pct">-</div></div>
-<div id="net">- g</div>
-<div id="total">Total: - g</div>
-<div id="st" role="status">BELUM TERSAMBUNG</div>
-<script>
-const SVC='6e400001-b5a3-f393-e0a9-e50e24dcca9e', DATA='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
-const S={OK:['AMAN','#1e8a4c'],WARN:['WASPADA','#1f6fd1'],CRIT:['GANTI SEKARANG','#cc2b2b'],
- ERR:['SENSOR ERROR','#cc2b2b'],WAIT:['MEMBACA','#607078']};
-const $=id=>document.getElementById(id);
-let timer;
-function state(text,color){$('st').textContent=text;document.documentElement.style.setProperty('--c',color);}
-function lost(){clearTimeout(timer);state('DATA TERPUTUS','#607078');}
-function onData(e){
- const [net,total,pct,st]=new TextDecoder().decode(e.target.value).trim().split(',');
- if(!S[st])return;
- clearTimeout(timer);timer=setTimeout(lost,2000);
- state(...S[st]);
- if(st=='WAIT')return;
- $('net').textContent=net+' g';$('pct').textContent=pct+'%';
- $('total').textContent='Total: '+total+' g';$('fill').style.height=pct+'%';
+:root{
+  color-scheme:light dark;
+  --bg:#eef3f4;
+  --fg:#132a30;
+  --c:#607078
 }
-$('btn').onclick=async()=>{
- if(!navigator.bluetooth){state('PAKAI CHROME / EDGE','#cc2b2b');return;}
- try{
-  const dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}]});
-  dev.addEventListener('gattserverdisconnected',()=>{lost();$('btn').hidden=false;});
-  state('MENYAMBUNG','#607078');
-  const gatt=await dev.gatt.connect();
-  const ch=await (await gatt.getPrimaryService(SVC)).getCharacteristic(DATA);
-  ch.addEventListener('characteristicvaluechanged',onData);
-  await ch.startNotifications();
-  $('btn').hidden=true;
- }catch(err){state('GAGAL, COBA LAGI','#607078');}
+
+@media(prefers-color-scheme:dark){
+  :root{
+    --bg:#0f1f24;
+    --fg:#e8f3f4
+  }
+}
+
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--fg);
+  font-family:system-ui,sans-serif;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:14px;
+  padding:24px
+}
+
+h1{
+  font-size:1.2rem;
+  margin:0
+}
+
+.bag{
+  position:relative;
+  width:180px;
+  height:260px;
+  border:4px solid var(--fg);
+  border-radius:24px 24px 60px 60px;
+  overflow:hidden
+}
+
+#fill{
+  position:absolute;
+  bottom:0;
+  width:100%;
+  height:0;
+  background:var(--c);
+  opacity:.55;
+  transition:height .4s
+}
+
+#pct{
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-items:center;
+  font-size:3rem;
+  font-weight:700
+}
+
+#net{
+  font-size:2.6rem;
+  font-weight:700
+}
+
+#st{
+  font-size:1.4rem;
+  font-weight:700;
+  padding:10px 20px;
+  border-radius:8px;
+  background:var(--c);
+  color:#fff
+}
+
+button{
+  font:inherit;
+  padding:12px 24px;
+  border-radius:8px;
+  cursor:pointer
+}
+</style>
+</head>
+
+<body>
+
+<h1>Monitor Infus</h1>
+
+<button id="btn">Hubungkan Bluetooth</button>
+
+<div class="bag">
+  <div id="fill"></div>
+  <div id="pct">-</div>
+</div>
+
+<div id="net">- g</div>
+
+<div id="total">Total: - g</div>
+
+<div id="st" role="status">
+  BELUM TERSAMBUNG
+</div>
+
+<script>
+
+// ===============================
+// KONFIGURASI BLUETOOTH ESP32-C3
+// ===============================
+
+const SVC =
+'6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+
+const DATA =
+'6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+
+// ===============================
+// STATUS MONITORING
+// ===============================
+
+const S = {
+  OK: ['AMAN','#1e8a4c'],
+  WARN: ['WASPADA','#1f6fd1'],
+  CRIT: ['GANTI SEKARANG','#cc2b2b'],
+  ERR: ['SENSOR ERROR','#cc2b2b'],
+  WAIT: ['MEMBACA','#607078']
 };
-</script></body></html>
+
+const $ = id => document.getElementById(id);
+
+let timer;
+let device;
+let characteristic;
+
+// ===============================
+// UPDATE STATUS UI
+// ===============================
+
+function state(text,color){
+  $('st').textContent = text;
+
+  document.documentElement.style.setProperty(
+    '--c',
+    color
+  );
+}
+
+// ===============================
+// KONEKSI TERPUTUS
+// ===============================
+
+function lost(){
+
+  clearTimeout(timer);
+
+  state(
+    'DATA TERPUTUS',
+    '#607078'
+  );
+
+  $('btn').hidden = false;
+
+}
+
+// ===============================
+// MEMBACA DATA BLE
+// FORMAT:
+// NET,TOTAL,PERSEN,STATUS
+// ===============================
+
+function onData(e){
+
+  const raw = new TextDecoder().decode(
+    e.target.value
+  ).trim();
+
+  console.log('DATA BLE:',raw);
+
+  const parts = raw.split(',');
+
+  if(parts.length !== 4){
+    console.warn('Format data tidak sesuai:',raw);
+    return;
+  }
+
+  const [net,total,pctRaw,st] = parts;
+
+  const pct = Number(pctRaw);
+
+  if(!S[st] || !Number.isFinite(pct)){
+    console.warn('Data tidak valid:',raw);
+    return;
+  }
+
+  clearTimeout(timer);
+
+  timer = setTimeout(
+    lost,
+    5000
+  );
+
+  state(...S[st]);
+
+  if(st === 'WAIT') return;
+
+  $('net').textContent =
+    net + ' g';
+
+  $('pct').textContent =
+    pct + '%';
+
+  $('total').textContent =
+    'Total: ' + total + ' g';
+
+  $('fill').style.height =
+    Math.max(0,Math.min(100,pct)) + '%';
+
+}
+
+// ===============================
+// HUBUNGKAN BLUETOOTH
+// ===============================
+
+$('btn').onclick = async () => {
+
+  try{
+
+    // Periksa dukungan Web Bluetooth
+
+    if(!navigator.bluetooth){
+
+      throw new Error(
+        'Web Bluetooth tidak didukung. Gunakan Chrome Android atau Chrome/Edge desktop.'
+      );
+
+    }
+
+    state(
+      'MENCARI PERANGKAT',
+      '#607078'
+    );
+
+    console.log('1. Memulai scan BLE');
+
+    // Cari ESP32 berdasarkan nama
+
+    device = await navigator.bluetooth.requestDevice({
+
+      filters:[
+        {
+          name:'MonitorInfus'
+        }
+      ],
+
+      optionalServices:[
+        SVC
+      ]
+
+    });
+
+    console.log(
+      '2. Perangkat ditemukan:',
+      device.name
+    );
+
+    // Event ketika perangkat terputus
+
+    device.addEventListener(
+      'gattserverdisconnected',
+      () => {
+
+        console.log('BLE TERPUTUS');
+
+        lost();
+
+      }
+    );
+
+    state(
+      'MENYAMBUNG',
+      '#607078'
+    );
+
+    // ===============================
+    // KONEKSI GATT
+    // ===============================
+
+    console.log('3. Menghubungkan GATT');
+
+    const server = await device.gatt.connect();
+
+    console.log('4. GATT berhasil terhubung');
+
+    state(
+      'MENCARI SERVICE',
+      '#607078'
+    );
+
+    // ===============================
+    // MENCARI SERVICE
+    // ===============================
+
+    const service =
+      await server.getPrimaryService(SVC);
+
+    console.log('5. SERVICE DITEMUKAN');
+
+    state(
+      'MENCARI CHARACTERISTIC',
+      '#607078'
+    );
+
+    // ===============================
+    // MENCARI CHARACTERISTIC
+    // ===============================
+
+    characteristic =
+      await service.getCharacteristic(DATA);
+
+    console.log('6. CHARACTERISTIC DITEMUKAN');
+
+    // ===============================
+    // AKTIFKAN NOTIFICATION
+    // ===============================
+
+    characteristic.addEventListener(
+      'characteristicvaluechanged',
+      onData
+    );
+
+    await characteristic.startNotifications();
+
+    console.log('7. NOTIFICATION AKTIF');
+
+    // ===============================
+    // BERHASIL TERHUBUNG
+    // ===============================
+
+    state(
+      'TERHUBUNG',
+      '#1e8a4c'
+    );
+
+    $('btn').hidden = true;
+
+    console.log(
+      'BLUETOOTH BERHASIL TERHUBUNG'
+    );
+
+  }catch(err){
+
+    console.error(
+      'BLUETOOTH ERROR:',
+      err
+    );
+
+    state(
+      'GAGAL, COBA LAGI',
+      '#cc2b2b'
+    );
+
+    alert(
+      'Bluetooth gagal:\n' + err.message
+    );
+
+    $('btn').hidden = false;
+
+  }
+
+};
+
+</script>
+
+</body>
+</html>
